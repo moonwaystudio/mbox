@@ -1,5 +1,5 @@
 {
-  "name": "@moonway/mbox",
+  "name": "@moonways/mbox",
   "version": "0.1.0",
   "description": "Reusable React image manager with folders, multi-select, trash, sorting and picker mode.",
   "type": "module",
