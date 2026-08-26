@@ -1,6 +1,6 @@
 "use client";
 
-import { MediaLibrary, type MediaLibraryProps } from "./media-library";
+import { MediaLibrary, type MediaLibraryProps } from "./media-library.js";
 
 export type MediaLibraryDialogProps = {
   open: boolean;
