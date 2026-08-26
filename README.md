@@ -1,10 +1,14 @@
-# @virtual-marketplace/media-library
+# @moonway/mbox
 
 可复用的 React 图片管理器，支持多图上传、搜索、排序、文件夹、回收站、多选和选择器模式。
 
+```bash
+npm install @moonway/mbox
+```
+
 ```tsx
-import { MediaLibrary, createRestMediaLibraryApi } from "@virtual-marketplace/media-library";
-import "@virtual-marketplace/media-library/styles.css";
+import { MediaLibrary, createRestMediaLibraryApi } from "@moonway/mbox";
+import "@moonway/mbox/styles.css";
 
 const api = createRestMediaLibraryApi({
   assetsEndpoint: "/api/assets",
