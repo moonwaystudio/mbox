@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEventHandler } from "react";
-import { MediaIcon } from "./icons";
+import { MediaIcon } from "./icons.js";
 
 export type MediaLibraryTriggerProps = {
   onClick: MouseEventHandler<HTMLButtonElement>;

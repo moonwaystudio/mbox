@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { defaultMediaLibraryApi, type AssetSort, type LibraryView, type MediaAsset, type MediaFolder, type MediaLibraryApi } from "./api";
-import { MediaIcon } from "./icons";
+import { defaultMediaLibraryApi, type AssetSort, type LibraryView, type MediaAsset, type MediaFolder, type MediaLibraryApi } from "./api.js";
+import { MediaIcon } from "./icons.js";
 
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
