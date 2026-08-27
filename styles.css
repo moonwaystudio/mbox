@@ -20,7 +20,8 @@
 .media-search:focus-within { border-color: #6c52d4; box-shadow: 0 0 0 3px rgba(108,82,212,.09); }
 .media-search > span { width: 18px; height: 18px; display: grid; place-items: center; color: #8d94a0; }
 .media-search > span svg { width: 17px; height: 17px; }
-.media-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: #343a47; background: transparent; }
+.media-library .media-search input { width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; outline: 0; color: #343a47; background: transparent; box-shadow: none; }
+.media-library .media-search input:focus { border: 0; outline: 0; box-shadow: none; }
 .media-toolbar-actions { display: flex; align-items: center; gap: 8px; }
 .media-toolbar-actions label { position: relative; cursor: pointer; }
 .media-toolbar-actions label svg { width: 14px; height: 14px; }
