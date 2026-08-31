@@ -21,10 +21,19 @@ export type MediaLibraryListInput = {
   sort: AssetSort;
   folderId?: string;
   query?: string;
+  page?: number;
+};
+
+export type MediaLibraryListResult = {
+  assets: MediaAsset[];
+  folders: MediaFolder[];
+  totalItems?: number;
+  page?: number;
+  pageSize?: number;
 };
 
 export interface MediaLibraryApi {
-  list(input: MediaLibraryListInput, signal?: AbortSignal): Promise<{ assets: MediaAsset[]; folders: MediaFolder[] }>;
+  list(input: MediaLibraryListInput, signal?: AbortSignal): Promise<MediaLibraryListResult>;
   upload(files: File[], folderId?: string): Promise<MediaAsset[]>;
   createFolder(name: string): Promise<{ id: string }>;
   renameFolder(folderId: string, name: string): Promise<{ id: string; name: string }>;
@@ -57,9 +66,10 @@ export function createRestMediaLibraryApi({
       const params = new URLSearchParams({ view: input.view, sort: input.sort });
       if (input.folderId) params.set("folderId", input.folderId);
       if (input.query?.trim()) params.set("query", input.query.trim());
+      if (input.page && input.page > 1) params.set("page", String(input.page));
       const response = await request(`${assetsEndpoint}?${params}`, { cache: "no-store", signal });
-      const data = await responseData<{ assets?: MediaAsset[]; folders?: MediaFolder[] }>(response, "图片加载失败");
-      return { assets: data.assets ?? [], folders: data.folders ?? [] };
+      const data = await responseData<{ assets?: MediaAsset[]; folders?: MediaFolder[]; totalItems?: number; page?: number; pageSize?: number }>(response, "图片加载失败");
+      return { assets: data.assets ?? [], folders: data.folders ?? [], totalItems: data.totalItems, page: data.page, pageSize: data.pageSize };
     },
 
     async upload(files, folderId) {

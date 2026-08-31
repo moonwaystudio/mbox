@@ -1,7 +1,7 @@
 "use client";
 
 export { createRestMediaLibraryApi, defaultMediaLibraryApi, assetSortValues } from "./api.js";
-export type { AssetSort, LibraryView, MediaAsset, MediaFolder, MediaLibraryApi, MediaLibraryListInput, RestMediaLibraryApiOptions } from "./api.js";
+export type { AssetSort, LibraryView, MediaAsset, MediaFolder, MediaLibraryApi, MediaLibraryListInput, MediaLibraryListResult, RestMediaLibraryApiOptions } from "./api.js";
 export { MediaIcon } from "./icons.js";
 export type { MediaIconName } from "./icons.js";
 export { MediaLibrary } from "./media-library.js";
