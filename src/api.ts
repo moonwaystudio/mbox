@@ -1,7 +1,7 @@
 export const assetSortValues = ["newest", "oldest", "name-asc", "name-desc", "size-asc", "size-desc"] as const;
 
 export type AssetSort = (typeof assetSortValues)[number];
-export type LibraryView = "all" | "recent" | "trash";
+export type LibraryView = "all" | "recent" | "favorites" | "trash";
 
 export type MediaAsset = {
   id: string;
@@ -9,12 +9,15 @@ export type MediaAsset = {
   mimeType: string;
   byteSize: number;
   folderId: string | null;
+  isPinned?: boolean;
+  isFavorite?: boolean;
   deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
 
-export type MediaFolder = { id: string; name: string; _count: { assets: number } };
+export type MediaFolder = { id: string; name: string; deletedAt?: string | null; _count: { assets: number } };
+export type MediaBatchAction = "trash" | "restore" | "delete";
 
 export type MediaLibraryListInput = {
   view: LibraryView;
@@ -27,6 +30,8 @@ export type MediaLibraryListInput = {
 export type MediaLibraryListResult = {
   assets: MediaAsset[];
   folders: MediaFolder[];
+  trashFolders?: MediaFolder[];
+  currentFolder?: MediaFolder | null;
   totalItems?: number;
   page?: number;
   pageSize?: number;
@@ -37,6 +42,11 @@ export interface MediaLibraryApi {
   upload(files: File[], folderId?: string): Promise<MediaAsset[]>;
   createFolder(name: string): Promise<{ id: string }>;
   renameFolder(folderId: string, name: string): Promise<{ id: string; name: string }>;
+  deleteFolder?(folderId: string): Promise<void>;
+  restoreFolder?(folderId: string): Promise<void>;
+  permanentlyDeleteFolder?(folderId: string): Promise<void>;
+  batchAssets?(assetIds: string[], action: MediaBatchAction): Promise<void>;
+  reorderFolders?(folderIds: string[]): Promise<void>;
   updateAsset(assetId: string, body: unknown): Promise<void>;
   deleteAsset(assetId: string): Promise<void>;
   assetUrl(asset: MediaAsset): string;
@@ -68,8 +78,8 @@ export function createRestMediaLibraryApi({
       if (input.query?.trim()) params.set("query", input.query.trim());
       if (input.page && input.page > 1) params.set("page", String(input.page));
       const response = await request(`${assetsEndpoint}?${params}`, { cache: "no-store", signal });
-      const data = await responseData<{ assets?: MediaAsset[]; folders?: MediaFolder[]; totalItems?: number; page?: number; pageSize?: number }>(response, "图片加载失败");
-      return { assets: data.assets ?? [], folders: data.folders ?? [], totalItems: data.totalItems, page: data.page, pageSize: data.pageSize };
+      const data = await responseData<MediaLibraryListResult>(response, "图片加载失败");
+      return { ...data, assets: data.assets ?? [], folders: data.folders ?? [], trashFolders: data.trashFolders ?? [] };
     },
 
     async upload(files, folderId) {
@@ -103,6 +113,39 @@ export function createRestMediaLibraryApi({
       return data.folder;
     },
 
+    async deleteFolder(folderId) {
+      const response = await request(`${folderEndpoint}/${encodeURIComponent(folderId)}`, { method: "DELETE" });
+      await responseData(response, "文件夹删除失败");
+    },
+
+    async restoreFolder(folderId) {
+      const response = await request(`${folderEndpoint}/${encodeURIComponent(folderId)}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "restore" }),
+      });
+      await responseData(response, "文件夹恢复失败");
+    },
+
+    async permanentlyDeleteFolder(folderId) {
+      const response = await request(`${folderEndpoint}/${encodeURIComponent(folderId)}?permanent=true`, { method: "DELETE" });
+      await responseData(response, "文件夹永久删除失败");
+    },
+
+    async batchAssets(assetIds, action) {
+      const response = await request(`${assetsEndpoint}/batch`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assetIds, action }),
+      });
+      await responseData(response, "图片批量操作失败");
+    },
+
+    async reorderFolders(folderIds) {
+      const response = await request(`${folderEndpoint}/reorder`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderIds }),
+      });
+      await responseData(response, "文件夹排序失败");
+    },
+
     async updateAsset(assetId, body) {
       const response = await request(`${assetsEndpoint}/${assetId}`, {
         method: "PATCH",
@@ -118,6 +161,7 @@ export function createRestMediaLibraryApi({
     },
 
     assetUrl(asset) {
+      if (asset.deletedAt) return `${assetsEndpoint}/${encodeURIComponent(asset.id)}/preview`;
       return `${assetFileEndpoint}/${asset.id}`;
     },
   };

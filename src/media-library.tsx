@@ -1,8 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { defaultMediaLibraryApi, type AssetSort, type LibraryView, type MediaAsset, type MediaFolder, type MediaLibraryApi } from "./api.js";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { defaultMediaLibraryApi, type AssetSort, type LibraryView, type MediaAsset, type MediaFolder, type MediaLibraryApi, type MediaBatchAction } from "./api.js";
 import { MediaIcon } from "./icons.js";
+import { ArrowLeft, Folder, Heart, Pin, PinOff, RotateCcw, Trash2 } from "lucide-react";
+import { SortableFolders } from "./sortable-folders.js";
+import { mediaLibraryThemeStyle, type MediaLibraryTheme } from "./theme.js";
 
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -16,10 +19,24 @@ export type MediaLibraryProps = {
   onChoose?: (assets: MediaAsset[]) => void;
   confirmLabel?: string;
   api?: MediaLibraryApi;
+  theme?: MediaLibraryTheme;
 };
 
 function toggleAssetSelection(selectedIds: string[], assetId: string) {
   return selectedIds.includes(assetId) ? selectedIds.filter((id) => id !== assetId) : [...selectedIds, assetId];
+}
+
+function isComposing(event: KeyboardEvent) {
+  return event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
+}
+
+function handleFolderNameKey(event: KeyboardEvent<HTMLInputElement>, save: () => void, cancel: () => void) {
+  if (isComposing(event)) return;
+  if (event.key === "Enter" || event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) (event.key === "Enter" ? save : cancel)();
+  }
 }
 
 type LoadAssetsOptions = {
@@ -28,11 +45,17 @@ type LoadAssetsOptions = {
   signal?: AbortSignal;
 };
 
-export function MediaLibrary({ mode = "manage", canManage = true, onChoose, confirmLabel = "插入所选图片", api = defaultMediaLibraryApi }: MediaLibraryProps) {
+type PendingDeletion = { kind: "folder"; folder: MediaFolder; permanent: boolean } | { kind: "assets"; assets: MediaAsset[]; permanent: boolean };
+
+export function MediaLibrary({ mode = "manage", canManage = true, onChoose, confirmLabel = "插入所选图片", api = defaultMediaLibraryApi, theme }: MediaLibraryProps) {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [folders, setFolders] = useState<MediaFolder[]>([]);
+  const [trashFolders, setTrashFolders] = useState<MediaFolder[]>([]);
+  const [currentFolder, setCurrentFolder] = useState<MediaFolder | null>(null);
   const [view, setView] = useState<LibraryView>("all");
   const [folderId, setFolderId] = useState("");
+  const activeFolderIdRef = useRef(folderId);
+  useEffect(() => { activeFolderIdRef.current = folderId; }, [folderId]);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<AssetSort>("newest");
   const [nextPage, setNextPage] = useState(1);
@@ -42,16 +65,21 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
   const [loadingMore, setLoadingMore] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const loadingMoreRef = useRef(false);
+  const loadRequestRef = useRef(0);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [showFolderForm, setShowFolderForm] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [editingFolderId, setEditingFolderId] = useState("");
   const [editingFolderName, setEditingFolderName] = useState("");
+  const [deletion, setDeletion] = useState<PendingDeletion | null>(null);
+  const deleteFolderButtonRef = useRef<HTMLButtonElement | null>(null);
+  const deleteFolderDescriptionId = useId();
   const [batchFolderId, setBatchFolderId] = useState("");
   const [renameName, setRenameName] = useState("");
 
   const loadAssets = useCallback(async ({ pageToLoad = 1, append = false, signal }: LoadAssetsOptions = {}) => {
+    const requestId = ++loadRequestRef.current;
     if (append) {
       loadingMoreRef.current = true;
       setLoadingMore(true);
@@ -61,8 +89,9 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
 
     try {
       const data = await api.list({ view, sort, folderId: folderId || undefined, query: query.trim() || undefined, page: pageToLoad }, signal);
-      const loadedIds = new Set<string>();
+      if (signal?.aborted || requestId !== loadRequestRef.current) return;
       setAssets((current) => {
+        const loadedIds = new Set<string>();
         const nextAssets = append ? [...current] : [];
         nextAssets.forEach((asset) => loadedIds.add(asset.id));
         data.assets.forEach((asset) => {
@@ -74,22 +103,30 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
         return nextAssets;
       });
       setFolders(data.folders);
+      setTrashFolders(data.trashFolders ?? []);
+      setCurrentFolder(data.currentFolder ?? null);
       setTotalItems((currentTotal) => data.totalItems ?? (append ? Math.max(currentTotal, data.assets.length) : data.assets.length));
       setNextPage((data.page ?? pageToLoad) + 1);
       if (!append) setSelectedIds((current) => current.filter((id) => data.assets.some((asset) => asset.id === id)));
     } finally {
-      if (append) {
+      if (requestId === loadRequestRef.current && append) {
         loadingMoreRef.current = false;
         setLoadingMore(false);
-      } else {
+      } else if (requestId === loadRequestRef.current) {
         setLoading(false);
       }
     }
   }, [api, folderId, query, sort, view]);
+  const reloadAssetsRef = useRef(loadAssets);
+  useEffect(() => { reloadAssetsRef.current = loadAssets; }, [loadAssets]);
 
   useEffect(() => {
+    ++loadRequestRef.current;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     const controller = new AbortController();
     setAssets([]);
+    setCurrentFolder(null);
     setSelectedIds([]);
     setTotalItems(0);
     setNextPage(1);
@@ -100,14 +137,14 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       setError(loadError instanceof Error ? loadError.message : "图片加载失败");
       setLoading(false);
     }), 180);
-    return () => { controller.abort(); window.clearTimeout(timer); };
+    return () => { ++loadRequestRef.current; controller.abort(); window.clearTimeout(timer); };
   }, [loadAssets]);
 
   const loadedItems = assets.length;
   const hasMore = totalItems > loadedItems;
 
   useEffect(() => {
-    if (loading || !hasMore || loadingMoreRef.current) return;
+    if (working || loading || !hasMore || loadingMoreRef.current) return;
     const sentinel = loadMoreRef.current;
     if (!sentinel) return;
 
@@ -123,7 +160,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
 
     observer.observe(sentinel);
     return () => { controller.abort(); observer.disconnect(); };
-  }, [hasMore, loadAssets, loading, nextPage]);
+  }, [hasMore, loadAssets, loading, nextPage, working]);
 
   const selectedAssets = useMemo(() => selectedIds.map((id) => assets.find((asset) => asset.id === id)).filter((asset): asset is MediaAsset => Boolean(asset)), [assets, selectedIds]);
   const selectedAsset = selectedAssets.length === 1 ? selectedAssets[0] : null;
@@ -136,16 +173,19 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     setFolderId("");
     setNextPage(1);
     setSelectedIds([]);
+    if (!working) setDeletion(null);
   }
 
-  function chooseFolder(id: string) {
-    setView("all");
+  function chooseFolder(id: string, nextView: LibraryView = "all") {
+    setView(nextView);
     setFolderId(id);
     setNextPage(1);
     setSelectedIds([]);
+    if (!working) setDeletion(null);
   }
 
   function toggleAsset(asset: MediaAsset) {
+    if (working || deletion) return;
     setSelectedIds((current) => toggleAssetSelection(current, asset.id));
   }
 
@@ -155,16 +195,18 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     setWorking(true); setError("");
     try {
       const uploadedAssets = await api.upload(images, folderId || undefined);
-      await loadAssets();
+      await reloadAssetsRef.current();
       setSelectedIds(uploadedAssets.map((asset) => asset.id));
     } catch (uploadError) { setError(uploadError instanceof Error ? uploadError.message : "上传失败"); }
     finally { setWorking(false); }
   }
 
   async function createFolder() {
+    const name = newFolderName.trim();
+    if (working || !name) return;
     setWorking(true); setError("");
     try {
-      const folder = await api.createFolder(newFolderName);
+      const folder = await api.createFolder(name);
       setNewFolderName(""); setShowFolderForm(false); setFolderId(folder.id); setView("all"); setNextPage(1);
     } catch (folderError) { setError(folderError instanceof Error ? folderError.message : "文件夹创建失败"); }
     finally { setWorking(false); }
@@ -172,7 +214,8 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
 
   async function renameFolder(folder: MediaFolder) {
     const name = editingFolderName.trim();
-    if (!name || name === folder.name) { setEditingFolderId(""); return; }
+    if (working || !name) return;
+    if (name === folder.name) { setEditingFolderId(""); return; }
     setWorking(true); setError("");
     try {
       const renamedFolder = await api.renameFolder(folder.id, name);
@@ -182,12 +225,86 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     finally { setWorking(false); }
   }
 
+  async function reorderFolders(nextFolders: MediaFolder[]) {
+    if (!canManage || !api.reorderFolders || working) return;
+    const previousFolders = folders;
+    setFolders(nextFolders);
+    setWorking(true); setError("");
+    try {
+      await api.reorderFolders(nextFolders.map((folder) => folder.id));
+    } catch (folderError) {
+      setFolders(previousFolders);
+      setError(folderError instanceof Error ? folderError.message : "文件夹排序失败");
+    } finally { setWorking(false); }
+  }
+
+  async function deleteFolder(folder: MediaFolder, permanent = false) {
+    const remove = permanent ? api.permanentlyDeleteFolder : api.deleteFolder;
+    if (!canManage || !remove || working || loading || loadingMore) return;
+    setWorking(true); setError("");
+    try {
+      await remove(folder.id);
+      ++loadRequestRef.current;
+      setFolders((current) => current.filter((item) => item.id !== folder.id));
+      setAssets((current) => current.filter((asset) => asset.folderId !== folder.id));
+      setSelectedIds([]); setBatchFolderId(""); setEditingFolderId("");
+      setDeletion(null);
+      if (activeFolderIdRef.current === folder.id) {
+        chooseView(permanent ? "trash" : "all");
+      } else {
+        await reloadAssetsRef.current();
+      }
+    } catch (folderError) { setError(folderError instanceof Error ? folderError.message : "文件夹删除失败"); }
+    finally { setWorking(false); }
+  }
+
+  function cancelFolderDeletion() {
+    if (working) return;
+    setDeletion(null);
+    deleteFolderButtonRef.current?.focus();
+  }
+
+  async function restoreFolder(folder: MediaFolder) {
+    if (!canManage || !api.restoreFolder || working) return;
+    setWorking(true); setError("");
+    try {
+      await api.restoreFolder(folder.id);
+      setSelectedIds([]);
+      if (activeFolderIdRef.current === folder.id) chooseView("trash");
+      else await reloadAssetsRef.current();
+    } catch (restoreError) { setError(restoreError instanceof Error ? restoreError.message : "文件夹恢复失败"); }
+    finally { setWorking(false); }
+  }
+
+  function askAssetDeletion(items: MediaAsset[], button: HTMLButtonElement, permanent = false) {
+    deleteFolderButtonRef.current = button;
+    setDeletion({ kind: "assets", assets: [...items], permanent });
+    setError("");
+  }
+
+  async function mutateAssets(items: MediaAsset[], action: MediaBatchAction) {
+    if (!canManage || working || loading || loadingMore || !items.length) return;
+    setWorking(true); setError("");
+    try {
+      if (items.length === 1) {
+        if (action === "delete") await api.deleteAsset(items[0].id);
+        else await api.updateAsset(items[0].id, { action });
+      } else {
+        if (!api.batchAssets) throw new Error("当前图片服务未提供批量操作");
+        await api.batchAssets(items.map((asset) => asset.id), action);
+      }
+      setDeletion(null); setSelectedIds([]);
+      await reloadAssetsRef.current();
+    } catch (assetError) { setError(assetError instanceof Error ? assetError.message : "图片操作失败"); }
+    finally { setWorking(false); }
+  }
+
   async function updateAsset(assetId: string, body: unknown) {
     setWorking(true); setError("");
     try {
       await api.updateAsset(assetId, body);
       setSelectedIds([]);
-      await loadAssets();
+      await reloadAssetsRef.current();
     } catch (assetError) { setError(assetError instanceof Error ? assetError.message : "图片更新失败"); }
     finally { setWorking(false); }
   }
@@ -197,62 +314,100 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     try {
       await Promise.all(selectedIds.map((assetId) => api.updateAsset(assetId, { action: "move", folderId: batchFolderId || null })));
       setSelectedIds([]); setBatchFolderId("");
-      await loadAssets();
+      await reloadAssetsRef.current();
     } catch (assetError) {
       setError(assetError instanceof Error ? assetError.message : "部分图片移动失败");
-      await loadAssets();
+      await reloadAssetsRef.current();
     } finally { setWorking(false); }
   }
 
-  async function permanentlyDelete(assetId: string) {
-    if (!window.confirm("确定永久删除这张图片吗？此操作无法撤销。")) return;
-    setWorking(true); setError("");
-    try {
-      await api.deleteAsset(assetId);
-      setSelectedIds([]);
-      await loadAssets();
-    } catch (assetError) { setError(assetError instanceof Error ? assetError.message : "删除失败"); }
-    finally { setWorking(false); }
-  }
-
   const canEditInLibrary = canManage;
+  const canUpload = canManage && view !== "trash" && view !== "favorites";
+  const viewTitle = folderId ? currentFolder?.name ?? folders.find((folder) => folder.id === folderId)?.name : view === "recent" ? "最近上传" : view === "favorites" ? "收藏图片" : view === "trash" ? "回收站" : "全部图片";
+  const visibleTrashFolders = view === "trash" && !folderId ? trashFolders : [];
+  const selectionBusy = working || loading || loadingMore;
+  const deletionTitle = deletion?.kind === "folder" ? `${deletion.permanent ? "永久删除" : "删除"}文件夹“${deletion.folder.name}”？` : `${deletion?.permanent ? "永久删除" : "删除"}所选 ${deletion?.kind === "assets" ? deletion.assets.length : 0} 张图片？`;
+  const deletionLabel = deletion?.kind === "folder" ? `${deletion.permanent ? "永久删除" : "删除"}文件夹及图片` : `${deletion?.permanent ? "永久删除" : "删除"}所选图片`;
 
-  return <div className={`media-library media-library-${mode}`}>
+  return <div className={`media-library media-library-${mode}`} style={mediaLibraryThemeStyle(theme)} onKeyDown={(event) => {
+    // Text inputs must not implicitly submit a form hosting the library.
+    if (event.key === "Enter" && event.target instanceof HTMLInputElement && ["text", "search"].includes(event.target.type)) {
+      event.stopPropagation();
+      if (!isComposing(event)) event.preventDefault();
+    }
+  }}>
     <header className="media-library-toolbar">
       <label className="media-search"><span><MediaIcon name="search" /></span><input value={query} onChange={(event) => { setQuery(event.target.value); setNextPage(1); }} placeholder="搜索图片" aria-label="搜索图片" /></label>
       <div className="media-toolbar-actions">
         {canManage ? <button type="button" className="button secondary small" onClick={() => setShowFolderForm((current) => !current)}>＋ 新建文件夹</button> : <small>只读浏览</small>}
-        {canManage && view !== "trash" ? <label className={`button small ${working ? "disabled" : ""}`}>{working ? "处理中…" : <><MediaIcon name="upload" />上传图片</>}<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={working} onChange={(event) => { if (event.target.files) void upload(event.target.files); event.target.value = ""; }} /></label> : null}
+        {canUpload ? <label className={`button small ${working ? "disabled" : ""}`}>{working ? "处理中…" : <><MediaIcon name="upload" />上传图片</>}<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={working} onChange={(event) => { if (event.target.files) void upload(event.target.files); event.target.value = ""; }} /></label> : null}
       </div>
     </header>
 
-    {showFolderForm && canManage ? <div className="media-folder-form"><input value={newFolderName} onChange={(event) => setNewFolderName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void createFolder(); } }} maxLength={40} autoFocus placeholder="文件夹名称" /><button type="button" className="button small" onClick={() => void createFolder()} disabled={working || !newFolderName.trim()}>创建</button><button type="button" className="button secondary small" onClick={() => setShowFolderForm(false)}>取消</button></div> : null}
+    {showFolderForm && canManage ? <div className="media-folder-form"><input value={newFolderName} onChange={(event) => setNewFolderName(event.target.value)} onKeyDown={(event) => handleFolderNameKey(event, () => void createFolder(), () => setShowFolderForm(false))} maxLength={40} autoFocus placeholder="文件夹名称" /><button type="button" className="button small" onClick={() => void createFolder()} disabled={working || !newFolderName.trim()}>创建</button><button type="button" className="button secondary small" onClick={() => setShowFolderForm(false)}>取消</button></div> : null}
     {error ? <div className="form-error media-library-error" role="alert">{error}</div> : null}
+    {deletion && canManage ? <section className="media-folder-delete-confirm" role="alertdialog" aria-label={deletion.kind === "folder" ? "删除文件夹确认" : "删除图片确认"} aria-describedby={deleteFolderDescriptionId} onKeyDown={(event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancelFolderDeletion(); }
+    }}>
+      <div><strong>{deletionTitle}</strong><p id={deleteFolderDescriptionId}>{deletion.permanent ? "这些内容将被永久删除，无法恢复。" : deletion.kind === "folder" ? "文件夹及其中所有图片将一并移入回收站，可整夹恢复。" : "所选图片将移入回收站，可批量恢复。"}已引用这些图片的内容可能无法显示。</p></div>
+      <div className="media-folder-delete-confirm-actions">
+        <button type="button" className="button secondary small" autoFocus disabled={working} onClick={cancelFolderDeletion}>取消</button>
+        <button type="button" className="button small" disabled={selectionBusy} onClick={() => void (deletion.kind === "folder" ? deleteFolder(deletion.folder, deletion.permanent) : mutateAssets(deletion.assets, deletion.permanent ? "delete" : "trash"))}>{working ? "删除中…" : deletionLabel}</button>
+      </div>
+    </section> : null}
 
     <div className="media-library-body">
       <aside className="media-library-sidebar">
         <button type="button" className={view === "all" && !folderId ? "active" : ""} onClick={() => chooseView("all")}><span><MediaIcon name="image" /></span>全部图片</button>
         <button type="button" className={view === "recent" ? "active" : ""} onClick={() => chooseView("recent")}><span><MediaIcon name="clock" /></span>最近上传</button>
+        <button type="button" className={view === "favorites" ? "active" : ""} onClick={() => chooseView("favorites")}><span><Heart size={16} aria-hidden="true" /></span>收藏图片</button>
         {canManage ? <button type="button" className={view === "trash" ? "active" : ""} onClick={() => chooseView("trash")}><span><MediaIcon name="trash" /></span>回收站</button> : null}
         <div className="media-sidebar-label">文件夹</div>
-        {folders.map((folder) => editingFolderId === folder.id ? <form className="media-folder-rename" onSubmit={(event) => { event.preventDefault(); void renameFolder(folder); }} key={folder.id}>
+        <SortableFolders folders={folders} disabled={working || loading || loadingMore || Boolean(editingFolderId)} onReorder={canManage && api.reorderFolders ? (nextFolders) => void reorderFolders(nextFolders) : undefined}>{(folder) => editingFolderId === folder.id ? <div className="media-folder-rename" role="group" aria-label={`重命名文件夹 ${folder.name}`} key={folder.id}>
           <span><MediaIcon name="folder" /></span>
-          <input value={editingFolderName} onChange={(event) => setEditingFolderName(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setEditingFolderId(""); } }} maxLength={40} autoFocus aria-label={`重命名文件夹 ${folder.name}`} />
-          <button type="submit" disabled={working || !editingFolderName.trim() || editingFolderName.trim() === folder.name} title="保存名称" aria-label="保存文件夹名称"><MediaIcon name="check" /></button>
+          <input value={editingFolderName} onChange={(event) => setEditingFolderName(event.target.value)} onKeyDown={(event) => handleFolderNameKey(event, () => void renameFolder(folder), () => setEditingFolderId(""))} maxLength={40} autoFocus aria-label={`重命名文件夹 ${folder.name}`} />
+          <button type="button" onClick={() => void renameFolder(folder)} disabled={working || !editingFolderName.trim() || editingFolderName.trim() === folder.name} title="保存名称" aria-label="保存文件夹名称"><MediaIcon name="check" /></button>
           <button type="button" onClick={() => setEditingFolderId("")} title="取消" aria-label="取消重命名"><MediaIcon name="x" /></button>
-        </form> : <div className="media-folder-row" key={folder.id}>
+        </div> : <div className="media-folder-row" key={folder.id}>
           <button type="button" className={`media-folder-select ${folderId === folder.id ? "active" : ""}`} onClick={() => chooseFolder(folder.id)}><span><MediaIcon name="folder" /></span><b>{folder.name}</b><small>{folder._count.assets}</small></button>
-          {canManage ? <button type="button" className="media-folder-edit" onClick={() => { setEditingFolderId(folder.id); setEditingFolderName(folder.name); setError(""); }} title={`重命名 ${folder.name}`} aria-label={`重命名文件夹 ${folder.name}`}><MediaIcon name="edit" /></button> : null}
-        </div>)}
+          {canManage ? <button type="button" className="media-folder-edit" disabled={working} onClick={() => { setEditingFolderId(folder.id); setEditingFolderName(folder.name); setError(""); }} title={`重命名 ${folder.name}`} aria-label={`重命名文件夹 ${folder.name}`}><MediaIcon name="edit" /></button> : null}
+          {canManage && api.deleteFolder ? <button type="button" className="media-folder-delete" disabled={selectionBusy} onClick={(event) => { deleteFolderButtonRef.current = event.currentTarget; setDeletion({ kind: "folder", folder, permanent: false }); setError(""); }} title={`删除文件夹及图片：${folder.name}`} aria-label={`删除文件夹 ${folder.name}`}><Trash2 size={14} aria-hidden="true" /></button> : null}
+        </div>}</SortableFolders>
         {!folders.length ? <p>还没有文件夹</p> : null}
       </aside>
 
-      <main className="media-library-content" onDragOver={(event) => { if (canManage && view !== "trash" && event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={(event) => { if (!canManage || view === "trash" || !event.dataTransfer.files.length) return; event.preventDefault(); void upload(event.dataTransfer.files); }}>
-        <div className="media-content-heading"><div><strong>{folderId ? folders.find((folder) => folder.id === folderId)?.name : view === "recent" ? "最近上传" : view === "trash" ? "回收站" : "全部图片"}</strong><span>{totalItems} 个项目</span></div><div className="media-content-tools">{selectedIds.length ? <span>已选择 {selectedIds.length} 张</span> : <small>{canManage ? "支持拖拽上传" : "只读浏览"}</small>}<select value={sort} onChange={(event) => { setSort(event.target.value as AssetSort); setNextPage(1); }} aria-label="图片排序"><option value="newest">最新上传</option><option value="oldest">最早上传</option><option value="name-asc">名称升序</option><option value="name-desc">名称降序</option><option value="size-desc">文件大小降序</option><option value="size-asc">文件大小升序</option></select></div></div>
+      <main className="media-library-content" onDragOver={(event) => { if (canUpload && event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={(event) => { if (!canUpload || !event.dataTransfer.files.length) return; event.preventDefault(); void upload(event.dataTransfer.files); }}>
+        <div className="media-content-heading"><div>{view === "trash" && folderId ? <button type="button" className="media-back-action" aria-label="返回回收站" title="返回回收站" onClick={() => chooseView("trash")}><ArrowLeft size={16} /></button> : null}<strong>{viewTitle}</strong><span>{totalItems + visibleTrashFolders.length} 个项目</span></div><div className="media-content-tools">{selectedIds.length ? <span>已选择 {selectedIds.length} 张</span> : !canManage ? <small>只读浏览</small> : null}<select value={sort} onChange={(event) => { setSort(event.target.value as AssetSort); setNextPage(1); }} aria-label="图片排序"><option value="newest">最新上传</option><option value="oldest">最早上传</option><option value="name-asc">名称升序</option><option value="name-desc">名称降序</option><option value="size-desc">文件大小降序</option><option value="size-asc">文件大小升序</option></select></div></div>
+        {view === "trash" && folderId && !loading && currentFolder?.deletedAt && canManage ? <div className="media-trash-folder-tools">
+          {api.restoreFolder ? <button type="button" className="button secondary small" disabled={selectionBusy} onClick={() => void restoreFolder(currentFolder)}><RotateCcw size={14} />恢复文件夹</button> : null}
+          {api.permanentlyDeleteFolder ? <button type="button" className="media-danger-action" disabled={selectionBusy} onClick={(event) => { deleteFolderButtonRef.current = event.currentTarget; setDeletion({ kind: "folder", folder: currentFolder, permanent: true }); }}><Trash2 size={14} />永久删除文件夹</button> : null}
+        </div> : null}
+        {!loading && visibleTrashFolders.length ? <div className="media-trash-folders">{visibleTrashFolders.map((folder) => <div className="media-trash-folder" key={folder.id}>
+          <button type="button" className="media-trash-folder-open" onClick={() => chooseFolder(folder.id, "trash")} aria-label={`打开回收站文件夹 ${folder.name}`}><Folder size={30} aria-hidden="true" /><span><strong title={folder.name}>{folder.name}</strong><small>{folder._count.assets} 张图片</small></span></button>
+          <div className="media-trash-folder-actions">
+            {canManage && api.restoreFolder ? <button type="button" disabled={selectionBusy} onClick={() => void restoreFolder(folder)} title={`恢复文件夹 ${folder.name}`} aria-label={`恢复文件夹 ${folder.name}`}><RotateCcw size={15} /></button> : null}
+            {canManage && api.permanentlyDeleteFolder ? <button type="button" className="media-trash-folder-purge" disabled={selectionBusy} onClick={(event) => { deleteFolderButtonRef.current = event.currentTarget; setDeletion({ kind: "folder", folder, permanent: true }); }} title={`永久删除文件夹 ${folder.name}`} aria-label={`永久删除文件夹 ${folder.name}`}><Trash2 size={15} /></button> : null}
+          </div>
+        </div>)}</div> : null}
+        {!loading && assets.length && canManage ? <div className="media-selection-toolbar">
+          <label><input type="checkbox" aria-label="全选已加载图片" checked={assets.every((asset) => selectedIds.includes(asset.id))} ref={(node) => { if (node) node.indeterminate = selectedIds.length > 0 && selectedIds.length < assets.length; }} disabled={selectionBusy || Boolean(deletion)} onChange={(event) => setSelectedIds(event.target.checked ? assets.map((asset) => asset.id) : [])} />全选已加载图片</label>
+          {selectedAssets.length ? <div>
+            {view === "trash" && (selectedAssets.length === 1 || api.batchAssets) ? <button type="button" className="button secondary small" disabled={selectionBusy || Boolean(deletion)} onClick={() => void mutateAssets(selectedAssets, "restore")}><RotateCcw size={14} />恢复所选</button> : null}
+            {selectedAssets.length === 1 || api.batchAssets ? <button type="button" className="media-danger-action" disabled={selectionBusy || Boolean(deletion)} onClick={(event) => askAssetDeletion(selectedAssets, event.currentTarget, view === "trash")}><Trash2 size={14} />{view === "trash" ? "永久删除所选" : "删除所选"}</button> : null}
+            <button type="button" className="button secondary small" disabled={selectionBusy} onClick={() => setSelectedIds([])}>取消选择</button>
+          </div> : null}
+        </div> : null}
         {loading ? <div className="media-initial-loading" role="status"><span aria-hidden />正在加载图片…</div> : assets.length ? <div className="media-asset-grid">{assets.map((asset) => {
           const assetFolderName = folders.find((folder) => folder.id === asset.folderId)?.name;
-          return <button type="button" className={`media-asset-card ${selectedIds.includes(asset.id) ? "selected" : ""}`} onClick={() => toggleAsset(asset)} key={asset.id} aria-pressed={selectedIds.includes(asset.id)}><span className="media-type-badge">{asset.mimeType.split("/")[1]?.toUpperCase()}</span><img src={api.assetUrl(asset)} alt="" draggable={false} /><span className="media-asset-name" title={asset.name}>{asset.name}</span><span className="media-asset-meta">{assetFolderName ? <span title={assetFolderName}><MediaIcon name="folder" /><b>{assetFolderName}</b></span> : null}<small>{formatBytes(asset.byteSize)}</small></span><i aria-hidden>{selectedIds.includes(asset.id) ? "✓" : ""}</i></button>;
-        })}</div> : <div className="media-empty"><span><MediaIcon name="image" /></span><strong>{query ? "没有匹配的图片" : view === "trash" ? "回收站为空" : canManage ? "上传第一张图片" : "暂无图片"}</strong><p>{query ? "试试其他关键词" : "支持 JPEG、PNG、WebP，单张不超过 5MB"}</p></div>}
+          return <div className={`media-asset-item ${view !== "trash" && canManage ? "has-actions" : ""}`} key={asset.id}>
+            <button type="button" className={`media-asset-card ${selectedIds.includes(asset.id) ? "selected" : ""}`} onClick={() => toggleAsset(asset)} aria-pressed={selectedIds.includes(asset.id)}><span className="media-type-badge">{asset.mimeType.split("/")[1]?.toUpperCase()}</span><img src={api.assetUrl(asset)} alt="" draggable={false} /><span className="media-asset-name" title={asset.name}>{asset.name}</span><span className="media-asset-meta">{assetFolderName ? <span title={assetFolderName}><MediaIcon name="folder" /><b>{assetFolderName}</b></span> : null}<small>{formatBytes(asset.byteSize)}</small></span><i aria-hidden>{selectedIds.includes(asset.id) ? "✓" : ""}</i></button>
+            {view !== "trash" && canManage ? <div className="media-asset-actions">
+              {view === "all" ? <button type="button" className="media-pin-action" title={asset.isPinned ? "取消置顶" : "置顶图片"} aria-label={`${asset.isPinned ? "取消置顶" : "置顶图片"}：${asset.name}`} aria-pressed={Boolean(asset.isPinned)} disabled={working || loadingMore} onClick={() => void updateAsset(asset.id, { action: "pin", isPinned: !asset.isPinned })}>{asset.isPinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}</button> : null}
+              <button type="button" className="media-favorite-action" title={asset.isFavorite ? "取消收藏" : "收藏图片"} aria-label={`${asset.isFavorite ? "取消收藏" : "收藏图片"}：${asset.name}`} aria-pressed={Boolean(asset.isFavorite)} disabled={working || loadingMore} onClick={() => void updateAsset(asset.id, { action: "favorite", isFavorite: !asset.isFavorite })}><Heart size={15} fill={asset.isFavorite ? "currentColor" : "none"} aria-hidden="true" /></button>
+            </div> : null}
+            {asset.isPinned && view === "all" ? <span className="media-pinned-badge"><Pin size={12} aria-hidden="true" />已置顶</span> : null}
+          </div>;
+        })}</div> : !visibleTrashFolders.length ? <div className="media-empty"><span>{view === "favorites" ? <Heart aria-hidden="true" /> : <MediaIcon name="image" />}</span><strong>{query ? "没有匹配的图片" : view === "favorites" ? "暂无收藏图片" : view === "trash" ? folderId ? "文件夹内暂无图片" : "回收站为空" : canManage ? "上传第一张图片" : "暂无图片"}</strong>{view !== "favorites" && view !== "trash" ? <p>{query ? "试试其他关键词" : "支持 JPEG、PNG、WebP，单张不超过 5MB"}</p> : null}</div> : null}
         {assets.length ? <div className="media-load-status" ref={loadMoreRef} aria-live="polite">{loadingMore ? <><span aria-hidden />继续加载图片…</> : hasMore ? `已加载 ${loadedItems} / ${totalItems}，继续向下滚动` : `已加载全部 ${totalItems} 张图片`}</div> : null}
       </main>
 
@@ -260,7 +415,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
         <img src={api.assetUrl(selectedAsset)} alt={selectedAsset.name} draggable={false} />
         <div className="field"><label>图片名称</label><input value={renameName} onChange={(event) => setRenameName(event.target.value)} maxLength={120} /></div>
         <button type="button" className="button secondary small full" disabled={working || !renameName.trim() || renameName === selectedAsset.name} onClick={() => void updateAsset(selectedAsset.id, { action: "rename", name: renameName })}>保存名称</button>
-        {view !== "trash" ? <><div className="field"><label>移动到</label><select value={selectedAsset.folderId ?? ""} onChange={(event) => void updateAsset(selectedAsset.id, { action: "move", folderId: event.target.value || null })}><option value="">全部图片</option>{folders.map((folder) => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></div><dl><div><dt>格式</dt><dd>{selectedAsset.mimeType}</dd></div><div><dt>大小</dt><dd>{formatBytes(selectedAsset.byteSize)}</dd></div><div><dt>上传时间</dt><dd>{new Date(selectedAsset.createdAt).toLocaleString("zh-CN")}</dd></div></dl><button type="button" className="media-danger-action" disabled={working} onClick={() => void updateAsset(selectedAsset.id, { action: "trash" })}><MediaIcon name="trash" />移入回收站</button></> : <><button type="button" className="button secondary small full" disabled={working} onClick={() => void updateAsset(selectedAsset.id, { action: "restore" })}>恢复图片</button><button type="button" className="media-danger-action" disabled={working} onClick={() => void permanentlyDelete(selectedAsset.id)}><MediaIcon name="trash" />永久删除</button></>}
+        {view !== "trash" ? <><div className="field"><label>移动到</label><select value={selectedAsset.folderId ?? ""} disabled={working} onChange={(event) => void updateAsset(selectedAsset.id, { action: "move", folderId: event.target.value || null })}><option value="">全部图片</option>{folders.map((folder) => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></div><dl><div><dt>格式</dt><dd>{selectedAsset.mimeType}</dd></div><div><dt>大小</dt><dd>{formatBytes(selectedAsset.byteSize)}</dd></div><div><dt>上传时间</dt><dd>{new Date(selectedAsset.createdAt).toLocaleString("zh-CN")}</dd></div></dl><button type="button" className="media-danger-action" disabled={selectionBusy} onClick={(event) => askAssetDeletion([selectedAsset], event.currentTarget)}><MediaIcon name="trash" />移入回收站</button></> : <><button type="button" className="button secondary small full" disabled={selectionBusy} onClick={() => void mutateAssets([selectedAsset], "restore")}>恢复图片</button><button type="button" className="media-danger-action" disabled={selectionBusy} onClick={(event) => askAssetDeletion([selectedAsset], event.currentTarget, true)}><MediaIcon name="trash" />永久删除</button></>}
       </aside> : null}
       {canEditInLibrary && selectedAssets.length > 1 && view !== "trash" ? <aside className="media-asset-detail media-batch-detail">
         <div className="media-batch-summary"><span><MediaIcon name="image" /></span><strong>已选择 {selectedAssets.length} 张图片</strong><p>将所选图片移动到同一个位置</p></div>
@@ -270,6 +425,6 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       </aside> : null}
     </div>
 
-    {mode === "picker" ? <footer className="media-picker-footer"><span>{view === "trash" ? "回收站图片不能直接使用" : selectedIds.length ? `已选择 ${selectedIds.length} 张图片` : "请选择需要使用的图片"}</span><button type="button" className="button" disabled={view === "trash" || !selectedIds.length} onClick={() => onChoose?.(selectedAssets)}>{confirmLabel}</button></footer> : null}
+    {mode === "picker" ? <footer className="media-picker-footer"><span>{view === "trash" ? "回收站图片不能直接使用" : selectedIds.length ? `已选择 ${selectedIds.length} 张图片` : "请选择需要使用的图片"}</span><button type="button" className="button" disabled={working || loading || view === "trash" || !selectedIds.length} onClick={() => onChoose?.(selectedAssets)}>{confirmLabel}</button></footer> : null}
   </div>;
 }
