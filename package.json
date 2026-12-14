@@ -18,7 +18,8 @@
     "dist",
     "styles.css",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "README.en.md"
   ],
   "sideEffects": [
     "./styles.css"
@@ -63,5 +64,6 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "lucide-react": "^1.38.0"
-  }
+  },
+  "license": "MIT"
 }
