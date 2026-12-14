@@ -1,5 +1,9 @@
 # @moonways/mbox
 
+[English documentation](./README.en.md) | [npm](https://www.npmjs.com/package/@moonways/mbox) | [Contributing](./CONTRIBUTING.md) | [Security](./SECURITY.md) | [Roadmap](./ROADMAP.md)
+
+Reusable React + TypeScript image manager with full-page management and an embeddable asset picker. Bring your own backend and storage through the REST adapter or a custom API implementation.
+
 可复用的 React 图片管理器。当前版本：`0.1.5`。
 
 支持图片多选上传、搜索、连续加载、排序、置顶、收藏、文件夹管理、回收站，以及嵌入表单的图片选择弹窗。支持 TypeScript 和实例级自定义配色。
