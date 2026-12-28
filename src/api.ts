@@ -1,3 +1,5 @@
+import { prepareWebpUploads, webpUploadEnabled } from "./webp-upload.js";
+
 export const assetSortValues = ["newest", "oldest", "name-asc", "name-desc", "size-asc", "size-desc"] as const;
 
 export type AssetSort = (typeof assetSortValues)[number];
@@ -83,8 +85,9 @@ export function createRestMediaLibraryApi({
     },
 
     async upload(files, folderId) {
+      const prepared = webpUploadEnabled() && files.some((file) => file.type !== "image/webp") ? await prepareWebpUploads(files) : files;
       const form = new FormData();
-      files.forEach((file) => form.append("files", file));
+      prepared.forEach((file) => form.append("files", file));
       if (folderId) form.set("folderId", folderId);
       const response = await request(assetsEndpoint, { method: "POST", body: form });
       const data = await responseData<{ assets?: MediaAsset[] }>(response, "上传失败");

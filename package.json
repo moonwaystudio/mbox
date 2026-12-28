@@ -1,6 +1,6 @@
 {
   "name": "@moonways/mbox",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Reusable React image manager with folders, multi-select, trash, sorting and picker mode.",
   "type": "module",
   "main": "./dist/index.js",

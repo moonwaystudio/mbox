@@ -36,11 +36,20 @@
 .media-search > span svg { width: 17px; height: 17px; }
 .media-library .media-search input { width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; outline: 0; color: #343a47; background: transparent; box-shadow: none; }
 .media-library .media-search input:focus { border: 0; outline: 0; box-shadow: none; }
-.media-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+.media-toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .media-toolbar-actions label { position: relative; cursor: pointer; }
 .media-toolbar-actions label svg { width: 14px; height: 14px; }
 .media-toolbar-actions label.disabled { pointer-events: none; opacity: .55; }
 .media-toolbar-actions label input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
+.media-library .media-toolbar-actions .media-upload-button { color: var(--mbox-on-primary, #fff); }
+.media-library .media-toolbar-actions .media-upload-button svg { color: inherit; }
+.media-library .media-webp-switch { min-height: 34px; padding: 0 6px; display: inline-flex; align-items: center; gap: 7px; color: #4d5564; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.media-webp-track { position: relative; flex: 0 0 30px; width: 30px; height: 18px; border-radius: 10px; background: #667085; }
+.media-webp-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: white; }
+.media-webp-switch input:checked + .media-webp-track { background: var(--mbox-primary); }
+.media-webp-switch input:checked + .media-webp-track::after { transform: translateX(12px); background: var(--mbox-on-primary); }
+.media-webp-switch input:focus-visible + .media-webp-track { outline: 2px solid var(--mbox-primary); outline-offset: 2px; }
+.media-webp-switch:has(input:disabled) { cursor: not-allowed; opacity: .6; }
 .media-folder-form { padding: 10px 14px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid #e8e9ed; background: #fafafd; }
 .media-folder-form input { width: min(320px, 60%); height: 36px; padding: 0 11px; border: 1px solid #dfe2e7; border-radius: 8px; outline: none; }
 .media-folder-form input:focus, .media-library .field input:focus, .media-library .field select:focus { border-color: var(--mbox-primary); box-shadow: 0 0 0 2px var(--mbox-primary-ring); }

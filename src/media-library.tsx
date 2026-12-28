@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { defaultMediaLibraryApi, type AssetSort, type LibraryView, type MediaAsset, type MediaFolder, type MediaLibraryApi, type MediaBatchAction } from "./api.js";
 import { MediaIcon } from "./icons.js";
 import { ArrowLeft, Folder, Heart, Pin, PinOff, RotateCcw, Trash2 } from "lucide-react";
 import { SortableFolders } from "./sortable-folders.js";
 import { mediaLibraryThemeStyle, type MediaLibraryTheme } from "./theme.js";
+import { prepareWebpUploads, setWebpUploadEnabled, subscribeToWebpUpload, webpUploadEnabled } from "./webp-upload.js";
+
+const webpUploadServerSnapshot = () => false;
 
 function formatBytes(value: number) {
   if (value < 1024) return `${value} B`;
@@ -67,6 +70,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
   const loadingMoreRef = useRef(false);
   const loadRequestRef = useRef(0);
   const [working, setWorking] = useState(false);
+  const uploadAsWebp = useSyncExternalStore(subscribeToWebpUpload, webpUploadEnabled, webpUploadServerSnapshot);
   const [error, setError] = useState("");
   const [showFolderForm, setShowFolderForm] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -190,11 +194,13 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
   }
 
   async function upload(files: FileList | File[]) {
+    if (working) return;
     const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
     if (!images.length) { setError("请选择 JPEG、PNG 或 WebP 图片"); return; }
     setWorking(true); setError("");
     try {
-      const uploadedAssets = await api.upload(images, folderId || undefined);
+      const prepared = webpUploadEnabled() ? await prepareWebpUploads(images) : images;
+      const uploadedAssets = await api.upload(prepared, folderId || undefined);
       await reloadAssetsRef.current();
       setSelectedIds(uploadedAssets.map((asset) => asset.id));
     } catch (uploadError) { setError(uploadError instanceof Error ? uploadError.message : "上传失败"); }
@@ -340,7 +346,11 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       <label className="media-search"><span><MediaIcon name="search" /></span><input value={query} onChange={(event) => { setQuery(event.target.value); setNextPage(1); }} placeholder="搜索图片" aria-label="搜索图片" /></label>
       <div className="media-toolbar-actions">
         {canManage ? <button type="button" className="button secondary small" onClick={() => setShowFolderForm((current) => !current)}>＋ 新建文件夹</button> : <small>只读浏览</small>}
-        {canUpload ? <label className={`button small ${working ? "disabled" : ""}`}>{working ? "处理中…" : <><MediaIcon name="upload" />上传图片</>}<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={working} onChange={(event) => { if (event.target.files) void upload(event.target.files); event.target.value = ""; }} /></label> : null}
+        {canUpload ? <label className="media-webp-switch">
+          <input type="checkbox" role="switch" aria-label="上传时转为 WebP" checked={uploadAsWebp} disabled={working} onChange={(event) => setWebpUploadEnabled(event.currentTarget.checked)} />
+          <span className="media-webp-track" aria-hidden="true" />上传时转为 WebP
+        </label> : null}
+        {canUpload ? <label className={`button small media-upload-button ${working ? "disabled" : ""}`}>{working ? "处理中…" : <><MediaIcon name="upload" />上传图片</>}<input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={working} onChange={(event) => { if (event.target.files) void upload(event.target.files); event.target.value = ""; }} /></label> : null}
       </div>
     </header>
 
