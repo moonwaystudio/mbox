@@ -189,6 +189,12 @@
 .media-empty strong { margin-top: 10px; color: #555c68; font-size: 14px; }
 .media-empty p { margin: 6px 0 0; font-size: 10px; }
 .media-asset-detail { min-height: 0; min-width: 0; overflow: auto; width: 240px; padding: 15px; border-left: 1px solid #e8e9ed; background: #fbfbfc; }
+.media-detail-empty { display: flex; align-items: center; justify-content: center; text-align: center; }
+.media-detail-empty-content { max-width: 176px; padding: 12px 0; display: grid; justify-items: center; gap: 9px; }
+.media-detail-empty-content > span { width: 48px; height: 48px; display: grid; place-items: center; border: 1px solid var(--mbox-primary-border); border-radius: 12px; color: var(--mbox-primary-strong); background: var(--mbox-primary-soft); }
+.media-detail-empty-content svg { width: 24px; height: 24px; }
+.media-detail-empty-content strong { color: #363c48; font-size: 13px; font-weight: 700; }
+.media-detail-empty-content p { margin: 0; color: #626c7c; font-size: 12px; line-height: 1.65; }
 .media-asset-detail > .media-image-preview { margin-bottom: 16px; border: 1px solid #e3e4e8; border-radius: 9px; background: #eef0f2; }
 .media-asset-detail .field { margin-top: 12px; }
 .media-asset-detail .field label { font-size: 10px; }

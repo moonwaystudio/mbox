@@ -56,6 +56,25 @@ const sidebar = () => host.querySelector<HTMLElement>(".media-library-sidebar")!
 const chosenNames = () => [...sidebar().querySelectorAll(".media-chosen-name")].map(el => el.textContent);
 
 describe("mbox selected pictures", () => {
+  const emptyDetails = () => host.querySelector(".media-detail-empty");
+
+  it("fills the reserved details column until an image is selected and after deselecting it", async () => {
+    await render();
+    expect(emptyDetails()?.textContent ?? "").toContain("尚未选择图片");
+    expect(emptyDetails()?.textContent).toContain("点击中间列表中的图片");
+    expect(emptyDetails()?.querySelector("button, input, select")).toBeNull();
+    await click(card(a)!);
+    expect(emptyDetails()).toBeNull();
+    expect(host.querySelector(".media-asset-detail img")?.getAttribute("alt")).toBe(a.name);
+    await click(button("取消选择：cat.png", sidebar()));
+    expect(emptyDetails()?.textContent).toContain("尚未选择图片");
+  });
+
+  it("does not render an empty detail panel for read-only pickers", async () => {
+    await render(false);
+    expect(host.querySelector(".media-asset-detail")).toBeNull();
+  });
+
   it.each([true, false])("lists selected thumbnails in the left sidebar and cancels without submitting the form (canManage=%s)", async (canManage) => {
     await render(canManage);
     const originalCard = card(a)!;
@@ -78,6 +97,8 @@ describe("mbox selected pictures", () => {
     await settle();
     expect(card(a)).toBeUndefined();
     expect(chosenNames()).toEqual(["cat.png"]);
+    expect(emptyDetails()?.textContent ?? "").toContain("已选图片不在当前列表");
+    expect(emptyDetails()?.textContent).toContain("左侧");
     await click(card(b)!);
     await click(button("插入所选图片"));
     expect(choose).toHaveBeenCalledWith([a, b]);
@@ -115,6 +136,18 @@ describe("mbox selected pictures", () => {
     expect(chosenNames()).toEqual(["cat.png"]);
     await click(button("插入所选图片"));
     expect(choose).toHaveBeenCalledExactlyOnceWith([a]);
+  });
+
+  it("guides users to the recycle-bin toolbar when selecting several deleted images", async () => {
+    const another = example("older", trash.deletedAt);
+    vi.mocked(api.list).mockResolvedValue({ assets: [trash, another], folders: [] });
+    await render();
+    await click(button("回收站", sidebar()));
+    await settle();
+    await click(card(trash)!);
+    await click(card(another)!);
+    expect(emptyDetails()?.textContent ?? "").toContain("已选择 2 张回收站图片");
+    expect(emptyDetails()?.textContent).toContain("列表上方");
   });
 
   it("does not include hidden picker choices in destructive actions on the current folder", async () => {

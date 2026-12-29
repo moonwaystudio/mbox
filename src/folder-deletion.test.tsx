@@ -99,7 +99,7 @@ describe("folder deletion in mbox", () => {
     expect(host.querySelector(".media-content-heading strong")?.textContent).toBe("全部图片");
     expect(host.querySelectorAll(".media-asset-card")).toHaveLength(1);
     expect(host.querySelector(".media-asset-name")?.textContent).toBe("image-2.png");
-    expect(host.querySelector(".media-asset-detail")).toBeNull();
+    expect(host.querySelector(".media-detail-empty strong")?.textContent).toBe("尚未选择图片");
     expect(host.querySelector<HTMLButtonElement>(".media-picker-footer button")!.disabled).toBe(true);
     expect(host.querySelectorAll("form")).toHaveLength(1);
     expect(submit).not.toHaveBeenCalled();

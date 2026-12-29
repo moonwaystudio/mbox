@@ -371,6 +371,12 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
   }
 
   const canEditInLibrary = canManage;
+  const showBatchDetails = selectedAssets.length > 1 && view !== "trash";
+  const detailHint = selectedAssets.length > 1 && view === "trash"
+    ? { title: `已选择 ${selectedAssets.length} 张回收站图片`, description: "可在图片列表上方批量恢复或删除。" }
+    : isPicking && pickedAssets.length
+      ? { title: "已选图片不在当前列表", description: "可在左侧「已选图片」取消勾选，或继续选择其他图片。" }
+      : { title: "尚未选择图片", description: "点击中间列表中的图片，即可在这里查看预览和详情。" };
   const canUpload = canManage && view !== "trash" && view !== "favorites";
   const viewTitle = folderId ? currentFolder?.name ?? folders.find((folder) => folder.id === folderId)?.name : view === "recent" ? "最近上传" : view === "favorites" ? "收藏图片" : view === "trash" ? "回收站" : "全部图片";
   const visibleTrashFolders = view === "trash" && !folderId ? trashFolders : [];
@@ -478,11 +484,18 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
         <button type="button" className="button secondary small full" disabled={working || !renameName.trim() || renameName === selectedAsset.name} onClick={() => void updateAsset(selectedAsset.id, { action: "rename", name: renameName })}>保存名称</button>
         {view !== "trash" ? <><div className="field"><label>移动到</label><select value={selectedAsset.folderId ?? ""} disabled={working} onChange={(event) => void updateAsset(selectedAsset.id, { action: "move", folderId: event.target.value || null })}><option value="">全部图片</option>{folders.map((folder) => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></div><dl><div><dt>格式</dt><dd>{selectedAsset.mimeType}</dd></div><div><dt>大小</dt><dd>{formatBytes(selectedAsset.byteSize)}</dd></div><div><dt>上传时间</dt><dd>{new Date(selectedAsset.createdAt).toLocaleString("zh-CN")}</dd></div></dl><button type="button" className="media-danger-action" disabled={selectionBusy} onClick={(event) => askAssetDeletion([selectedAsset], event.currentTarget)}><MediaIcon name="trash" />移入回收站</button></> : <><button type="button" className="button secondary small full" disabled={selectionBusy} onClick={() => void mutateAssets([selectedAsset], "restore")}>恢复图片</button><button type="button" className="media-danger-action" disabled={selectionBusy} onClick={(event) => askAssetDeletion([selectedAsset], event.currentTarget, true)}><MediaIcon name="trash" />永久删除</button></>}
       </aside> : null}
-      {canEditInLibrary && selectedAssets.length > 1 && view !== "trash" ? <aside className="media-asset-detail media-batch-detail">
+      {canEditInLibrary && showBatchDetails ? <aside className="media-asset-detail media-batch-detail">
         <div className="media-batch-summary"><span><MediaIcon name="image" /></span><strong>已选择 {selectedAssets.length} 张图片</strong><p>将所选图片移动到同一个位置</p></div>
         <div className="field"><label>移动到</label><select value={batchFolderId} onChange={(event) => setBatchFolderId(event.target.value)} aria-label="批量移动到"><option value="">全部图片</option>{folders.map((folder) => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></div>
         <button type="button" className="button small full" disabled={working} onClick={() => void moveSelectedAssets()}>{working ? "移动中…" : `移动 ${selectedAssets.length} 张图片`}</button>
         <button type="button" className="button secondary small full" disabled={working || Boolean(deletion)} onClick={() => { deselectAssets(selectedAssets); setBatchFolderId(""); }}>取消选择</button>
+      </aside> : null}
+      {canEditInLibrary && !selectedAsset && !showBatchDetails ? <aside className="media-asset-detail media-detail-empty" aria-label="图片详情">
+        <div className="media-detail-empty-content">
+          <span><MediaIcon name={view === "trash" && selectedAssets.length > 1 ? "trash" : "image"} /></span>
+          <strong>{detailHint.title}</strong>
+          <p>{detailHint.description}</p>
+        </div>
       </aside> : null}
     </div>
 
