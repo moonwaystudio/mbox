@@ -26,10 +26,6 @@ export type MediaLibraryProps = {
   theme?: MediaLibraryTheme;
 };
 
-function toggleAssetSelection(selectedIds: string[], assetId: string) {
-  return selectedIds.includes(assetId) ? selectedIds.filter((id) => id !== assetId) : [...selectedIds, assetId];
-}
-
 function isComposing(event: KeyboardEvent) {
   return event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
 }
@@ -64,7 +60,11 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
   const [sort, setSort] = useState<AssetSort>("newest");
   const [nextPage, setNextPage] = useState(1);
   const [totalItems, setTotalItems] = useState(0);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // Picker choices must remain available even when their cards are not in the current result set.
+  const [pickedAssets, setPickedAssets] = useState<MediaAsset[]>([]);
+  const [localSelectionIds, setLocalSelectionIds] = useState<string[]>([]);
+  const isPicking = mode === "picker" && view !== "trash";
+  const selectedIds = useMemo(() => new Set(isPicking ? pickedAssets.map(({ id }) => id) : localSelectionIds), [isPicking, pickedAssets, localSelectionIds]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
@@ -112,7 +112,13 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       setCurrentFolder(data.currentFolder ?? null);
       setTotalItems((currentTotal) => data.totalItems ?? (append ? Math.max(currentTotal, data.assets.length) : data.assets.length));
       setNextPage((data.page ?? pageToLoad) + 1);
-      if (!append) setSelectedIds((current) => current.filter((id) => data.assets.some((asset) => asset.id === id)));
+      if (isPicking) {
+        const updated = new Map(data.assets.map((asset) => [asset.id, asset]));
+        setPickedAssets((current) => current.map((asset) => updated.get(asset.id) ?? asset));
+      } else if (!append) {
+        const loaded = new Set(data.assets.map(({ id }) => id));
+        setLocalSelectionIds((current) => current.filter((id) => loaded.has(id)));
+      }
     } finally {
       if (requestId === loadRequestRef.current && append) {
         loadingMoreRef.current = false;
@@ -121,7 +127,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
         setLoading(false);
       }
     }
-  }, [api, folderId, query, sort, view]);
+  }, [api, folderId, isPicking, query, sort, view]);
   const reloadAssetsRef = useRef(loadAssets);
   useEffect(() => { reloadAssetsRef.current = loadAssets; }, [loadAssets]);
 
@@ -132,7 +138,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     const controller = new AbortController();
     setAssets([]);
     setCurrentFolder(null);
-    setSelectedIds([]);
+    setLocalSelectionIds([]);
     setTotalItems(0);
     setNextPage(1);
     setLoading(true);
@@ -167,17 +173,19 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     return () => { controller.abort(); observer.disconnect(); };
   }, [hasMore, loadAssets, loading, nextPage, working]);
 
-  const selectedAssets = useMemo(() => selectedIds.map((id) => assets.find((asset) => asset.id === id)).filter((asset): asset is MediaAsset => Boolean(asset)), [assets, selectedIds]);
+  // Management operations use visible results only; the picker confirms the independent ordered list.
+  const selectedAssets = useMemo(() => assets.filter(({ id }) => selectedIds.has(id)), [assets, selectedIds]);
+  const sidebarSelection = isPicking ? pickedAssets : selectedAssets;
   const selectedAsset = selectedAssets.length === 1 ? selectedAssets[0] : null;
 
   useEffect(() => { setRenameName(selectedAsset?.name ?? ""); }, [selectedAsset]);
-  useEffect(() => { if (selectedIds.length < 2) setBatchFolderId(""); }, [selectedIds.length]);
+  useEffect(() => { if (selectedAssets.length < 2) setBatchFolderId(""); }, [selectedAssets.length]);
 
   function chooseView(nextView: LibraryView) {
     setView(nextView);
     setFolderId("");
     setNextPage(1);
-    setSelectedIds([]);
+    setLocalSelectionIds([]);
     if (!working) setDeletion(null);
   }
 
@@ -185,13 +193,33 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     setView(nextView);
     setFolderId(id);
     setNextPage(1);
-    setSelectedIds([]);
+    setLocalSelectionIds([]);
     if (!working) setDeletion(null);
   }
 
   function toggleAsset(asset: MediaAsset) {
     if (working || deletion) return;
-    setSelectedIds((current) => toggleAssetSelection(current, asset.id));
+    if (isPicking) {
+      setPickedAssets((current) => current.some(({ id }) => id === asset.id) ? current.filter(({ id }) => id !== asset.id) : [...current, asset]);
+    } else {
+      setLocalSelectionIds((current) => current.includes(asset.id) ? current.filter((id) => id !== asset.id) : [...current, asset.id]);
+    }
+  }
+
+  function deselectAssets(items: MediaAsset[]) {
+    const ids = new Set(items.map(({ id }) => id));
+    if (isPicking) setPickedAssets((current) => current.filter(({ id }) => !ids.has(id)));
+    else setLocalSelectionIds((current) => current.filter((id) => !ids.has(id)));
+  }
+
+  function selectVisibleAssets(checked: boolean) {
+    if (!checked) { deselectAssets(assets); return; }
+    if (isPicking) {
+      setPickedAssets((current) => {
+        const ids = new Set(current.map(({ id }) => id));
+        return [...current, ...assets.filter(({ id }) => !ids.has(id))];
+      });
+    } else setLocalSelectionIds(assets.map(({ id }) => id));
   }
 
   async function upload(files: FileList | File[]) {
@@ -203,7 +231,9 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       const prepared = webpUploadEnabled() ? await prepareWebpUploads(images) : images;
       const uploadedAssets = await api.upload(prepared, folderId || undefined);
       await reloadAssetsRef.current();
-      setSelectedIds(uploadedAssets.map((asset) => asset.id));
+      if (isPicking) {
+        setPickedAssets((current) => [...new Map([...current, ...uploadedAssets].map((asset) => [asset.id, asset])).values()]);
+      } else setLocalSelectionIds(uploadedAssets.map(({ id }) => id));
     } catch (uploadError) { setError(uploadError instanceof Error ? uploadError.message : "上传失败"); }
     finally { setWorking(false); }
   }
@@ -254,7 +284,8 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       ++loadRequestRef.current;
       setFolders((current) => current.filter((item) => item.id !== folder.id));
       setAssets((current) => current.filter((asset) => asset.folderId !== folder.id));
-      setSelectedIds([]); setBatchFolderId(""); setEditingFolderId("");
+      if (!permanent) setPickedAssets((current) => current.filter((asset) => asset.folderId !== folder.id));
+      setLocalSelectionIds([]); setBatchFolderId(""); setEditingFolderId("");
       setDeletion(null);
       if (activeFolderIdRef.current === folder.id) {
         chooseView(permanent ? "trash" : "all");
@@ -276,7 +307,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
     setWorking(true); setError("");
     try {
       await api.restoreFolder(folder.id);
-      setSelectedIds([]);
+      setLocalSelectionIds([]);
       if (activeFolderIdRef.current === folder.id) chooseView("trash");
       else await reloadAssetsRef.current();
     } catch (restoreError) { setError(restoreError instanceof Error ? restoreError.message : "文件夹恢复失败"); }
@@ -300,17 +331,24 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
         if (!api.batchAssets) throw new Error("当前图片服务未提供批量操作");
         await api.batchAssets(items.map((asset) => asset.id), action);
       }
-      setDeletion(null); setSelectedIds([]);
+      setDeletion(null);
+      deselectAssets(items);
       await reloadAssetsRef.current();
     } catch (assetError) { setError(assetError instanceof Error ? assetError.message : "图片操作失败"); }
     finally { setWorking(false); }
   }
 
-  async function updateAsset(assetId: string, body: unknown) {
+  async function updateAsset(assetId: string, body:
+    | { action: "rename"; name: string }
+    | { action: "move"; folderId: string | null }
+    | { action: "pin"; isPinned: boolean }
+    | { action: "favorite"; isFavorite: boolean }) {
     setWorking(true); setError("");
     try {
       await api.updateAsset(assetId, body);
-      setSelectedIds([]);
+      const changes = body.action === "rename" ? { name: body.name } : body.action === "move" ? { folderId: body.folderId } : body.action === "pin" ? { isPinned: body.isPinned } : { isFavorite: body.isFavorite };
+      setPickedAssets((current) => current.map((asset) => asset.id === assetId ? { ...asset, ...changes } : asset));
+      if (!isPicking) setLocalSelectionIds([]);
       await reloadAssetsRef.current();
     } catch (assetError) { setError(assetError instanceof Error ? assetError.message : "图片更新失败"); }
     finally { setWorking(false); }
@@ -318,13 +356,17 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
 
   async function moveSelectedAssets() {
     setWorking(true); setError("");
+    const folderId = batchFolderId || null;
     try {
-      await Promise.all(selectedIds.map((assetId) => api.updateAsset(assetId, { action: "move", folderId: batchFolderId || null })));
-      setSelectedIds([]); setBatchFolderId("");
+      const results = await Promise.allSettled(selectedAssets.map((asset) => api.updateAsset(asset.id, { action: "move", folderId })));
+      const moved = new Set(selectedAssets.filter((_, i) => results[i].status === "fulfilled").map(({ id }) => id));
+      setPickedAssets((current) => current.map((asset) => moved.has(asset.id) ? { ...asset, folderId } : asset));
+      if (!isPicking) setLocalSelectionIds((current) => current.filter((id) => !moved.has(id)));
+      setBatchFolderId("");
+      if (moved.size !== selectedAssets.length) setError("部分图片移动失败");
       await reloadAssetsRef.current();
     } catch (assetError) {
       setError(assetError instanceof Error ? assetError.message : "部分图片移动失败");
-      await reloadAssetsRef.current();
     } finally { setWorking(false); }
   }
 
@@ -367,12 +409,20 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       </div>
     </section> : null}
 
-    <div className="media-library-body">
+    <div className={`media-library-body ${canEditInLibrary ? "has-detail-column" : ""}`}>
       <aside className="media-library-sidebar">
         <button type="button" className={view === "all" && !folderId ? "active" : ""} onClick={() => chooseView("all")}><span><MediaIcon name="image" /></span>全部图片</button>
         <button type="button" className={view === "recent" ? "active" : ""} onClick={() => chooseView("recent")}><span><MediaIcon name="clock" /></span>最近上传</button>
         <button type="button" className={view === "favorites" ? "active" : ""} onClick={() => chooseView("favorites")}><span><Heart size={16} aria-hidden="true" /></span>收藏图片</button>
         {canManage ? <button type="button" className={view === "trash" ? "active" : ""} onClick={() => chooseView("trash")}><span><MediaIcon name="trash" /></span>回收站</button> : null}
+        {sidebarSelection.length ? <section className="media-chosen" aria-label="已选图片">
+          <div className="media-chosen-heading"><strong>已选图片 <span>{sidebarSelection.length}</span></strong><button type="button" disabled={working || Boolean(deletion)} onClick={() => deselectAssets(sidebarSelection)}>清空已选</button></div>
+          <ul>{sidebarSelection.map((asset) => <li key={asset.id}>
+            <MediaImagePreview src={api.assetUrl(asset)} alt="" />
+            <span className="media-chosen-name" title={asset.name}>{asset.name}</span>
+            <button type="button" disabled={working || Boolean(deletion)} aria-label={`取消选择：${asset.name}`} title="取消选择" onClick={() => deselectAssets([asset])}><MediaIcon name="x" /></button>
+          </li>)}</ul>
+        </section> : null}
         <div className="media-sidebar-label">文件夹</div>
         <SortableFolders folders={folders} disabled={working || loading || loadingMore || Boolean(editingFolderId)} onReorder={canManage && api.reorderFolders ? (nextFolders) => void reorderFolders(nextFolders) : undefined}>{(folder) => editingFolderId === folder.id ? <div className="media-folder-rename" role="group" aria-label={`重命名文件夹 ${folder.name}`} key={folder.id}>
           <span><MediaIcon name="folder" /></span>
@@ -388,7 +438,7 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
       </aside>
 
       <main className="media-library-content" onDragOver={(event) => { if (canUpload && event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={(event) => { if (!canUpload || !event.dataTransfer.files.length) return; event.preventDefault(); void upload(event.dataTransfer.files); }}>
-        <div className="media-content-heading"><div>{view === "trash" && folderId ? <button type="button" className="media-back-action" aria-label="返回回收站" title="返回回收站" onClick={() => chooseView("trash")}><ArrowLeft size={16} /></button> : null}<strong>{viewTitle}</strong><span>{totalItems + visibleTrashFolders.length} 个项目</span></div><div className="media-content-tools">{selectedIds.length ? <span>已选择 {selectedIds.length} 张</span> : !canManage ? <small>只读浏览</small> : null}<select value={sort} onChange={(event) => { setSort(event.target.value as AssetSort); setNextPage(1); }} aria-label="图片排序"><option value="newest">最新上传</option><option value="oldest">最早上传</option><option value="name-asc">名称升序</option><option value="name-desc">名称降序</option><option value="size-desc">文件大小降序</option><option value="size-asc">文件大小升序</option></select></div></div>
+        <div className="media-content-heading"><div>{view === "trash" && folderId ? <button type="button" className="media-back-action" aria-label="返回回收站" title="返回回收站" onClick={() => chooseView("trash")}><ArrowLeft size={16} /></button> : null}<strong>{viewTitle}</strong><span>{totalItems + visibleTrashFolders.length} 个项目</span></div><div className="media-content-tools">{sidebarSelection.length ? <span>已选择 {sidebarSelection.length} 张</span> : !canManage ? <small>只读浏览</small> : null}<select value={sort} onChange={(event) => { setSort(event.target.value as AssetSort); setNextPage(1); }} aria-label="图片排序"><option value="newest">最新上传</option><option value="oldest">最早上传</option><option value="name-asc">名称升序</option><option value="name-desc">名称降序</option><option value="size-desc">文件大小降序</option><option value="size-asc">文件大小升序</option></select></div></div>
         {view === "trash" && folderId && !loading && currentFolder?.deletedAt && canManage ? <div className="media-trash-folder-tools">
           {api.restoreFolder ? <button type="button" className="button secondary small" disabled={selectionBusy} onClick={() => void restoreFolder(currentFolder)}><RotateCcw size={14} />恢复文件夹</button> : null}
           {api.permanentlyDeleteFolder ? <button type="button" className="media-danger-action" disabled={selectionBusy} onClick={(event) => { deleteFolderButtonRef.current = event.currentTarget; setDeletion({ kind: "folder", folder: currentFolder, permanent: true }); }}><Trash2 size={14} />永久删除文件夹</button> : null}
@@ -401,17 +451,17 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
           </div>
         </div>)}</div> : null}
         {!loading && assets.length && canManage ? <div className="media-selection-toolbar">
-          <label><input type="checkbox" aria-label="全选已加载图片" checked={assets.every((asset) => selectedIds.includes(asset.id))} ref={(node) => { if (node) node.indeterminate = selectedIds.length > 0 && selectedIds.length < assets.length; }} disabled={selectionBusy || Boolean(deletion)} onChange={(event) => setSelectedIds(event.target.checked ? assets.map((asset) => asset.id) : [])} />全选已加载图片</label>
+          <label><input type="checkbox" aria-label="全选已加载图片" checked={selectedAssets.length === assets.length} ref={(node) => { if (node) node.indeterminate = selectedAssets.length > 0 && selectedAssets.length < assets.length; }} disabled={selectionBusy || Boolean(deletion)} onChange={(event) => selectVisibleAssets(event.target.checked)} />全选已加载图片</label>
           {selectedAssets.length ? <div>
             {view === "trash" && (selectedAssets.length === 1 || api.batchAssets) ? <button type="button" className="button secondary small" disabled={selectionBusy || Boolean(deletion)} onClick={() => void mutateAssets(selectedAssets, "restore")}><RotateCcw size={14} />恢复所选</button> : null}
             {selectedAssets.length === 1 || api.batchAssets ? <button type="button" className="media-danger-action" disabled={selectionBusy || Boolean(deletion)} onClick={(event) => askAssetDeletion(selectedAssets, event.currentTarget, view === "trash")}><Trash2 size={14} />{view === "trash" ? "永久删除所选" : "删除所选"}</button> : null}
-            <button type="button" className="button secondary small" disabled={selectionBusy} onClick={() => setSelectedIds([])}>取消选择</button>
+            <button type="button" className="button secondary small" disabled={selectionBusy || Boolean(deletion)} onClick={() => deselectAssets(selectedAssets)}>取消选择</button>
           </div> : null}
         </div> : null}
         {loading ? <div className="media-initial-loading" role="status"><span aria-hidden />正在加载图片…</div> : assets.length ? <div className="media-asset-grid">{assets.map((asset) => {
           const assetFolderName = folders.find((folder) => folder.id === asset.folderId)?.name;
           return <div className={`media-asset-item ${view !== "trash" && canManage ? "has-actions" : ""}`} key={asset.id}>
-            <button type="button" className={`media-asset-card ${selectedIds.includes(asset.id) ? "selected" : ""}`} onClick={() => toggleAsset(asset)} aria-pressed={selectedIds.includes(asset.id)}><span className="media-type-badge">{asset.mimeType.split("/")[1]?.toUpperCase()}</span><MediaImagePreview src={api.assetUrl(asset)} alt="" /><span className="media-asset-name" title={asset.name}>{asset.name}</span><span className="media-asset-meta">{assetFolderName ? <span title={assetFolderName}><MediaIcon name="folder" /><b>{assetFolderName}</b></span> : null}<small>{formatBytes(asset.byteSize)}</small></span><i aria-hidden>{selectedIds.includes(asset.id) ? "✓" : ""}</i></button>
+            <button type="button" className={`media-asset-card ${selectedIds.has(asset.id) ? "selected" : ""}`} onClick={() => toggleAsset(asset)} aria-pressed={selectedIds.has(asset.id)}><span className="media-type-badge">{asset.mimeType.split("/")[1]?.toUpperCase()}</span><MediaImagePreview src={api.assetUrl(asset)} alt="" /><span className="media-asset-name" title={asset.name}>{asset.name}</span><span className="media-asset-meta">{assetFolderName ? <span title={assetFolderName}><MediaIcon name="folder" /><b>{assetFolderName}</b></span> : null}<small>{formatBytes(asset.byteSize)}</small></span><i aria-hidden>{selectedIds.has(asset.id) ? "✓" : ""}</i></button>
             {view !== "trash" && canManage ? <div className="media-asset-actions">
               {view === "all" ? <button type="button" className="media-pin-action" title={asset.isPinned ? "取消置顶" : "置顶图片"} aria-label={`${asset.isPinned ? "取消置顶" : "置顶图片"}：${asset.name}`} aria-pressed={Boolean(asset.isPinned)} disabled={working || loadingMore} onClick={() => void updateAsset(asset.id, { action: "pin", isPinned: !asset.isPinned })}>{asset.isPinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}</button> : null}
               <button type="button" className="media-favorite-action" title={asset.isFavorite ? "取消收藏" : "收藏图片"} aria-label={`${asset.isFavorite ? "取消收藏" : "收藏图片"}：${asset.name}`} aria-pressed={Boolean(asset.isFavorite)} disabled={working || loadingMore} onClick={() => void updateAsset(asset.id, { action: "favorite", isFavorite: !asset.isFavorite })}><Heart size={15} fill={asset.isFavorite ? "currentColor" : "none"} aria-hidden="true" /></button>
@@ -432,10 +482,10 @@ export function MediaLibrary({ mode = "manage", canManage = true, onChoose, conf
         <div className="media-batch-summary"><span><MediaIcon name="image" /></span><strong>已选择 {selectedAssets.length} 张图片</strong><p>将所选图片移动到同一个位置</p></div>
         <div className="field"><label>移动到</label><select value={batchFolderId} onChange={(event) => setBatchFolderId(event.target.value)} aria-label="批量移动到"><option value="">全部图片</option>{folders.map((folder) => <option value={folder.id} key={folder.id}>{folder.name}</option>)}</select></div>
         <button type="button" className="button small full" disabled={working} onClick={() => void moveSelectedAssets()}>{working ? "移动中…" : `移动 ${selectedAssets.length} 张图片`}</button>
-        <button type="button" className="button secondary small full" disabled={working} onClick={() => { setSelectedIds([]); setBatchFolderId(""); }}>取消选择</button>
+        <button type="button" className="button secondary small full" disabled={working || Boolean(deletion)} onClick={() => { deselectAssets(selectedAssets); setBatchFolderId(""); }}>取消选择</button>
       </aside> : null}
     </div>
 
-    {mode === "picker" ? <footer className="media-picker-footer"><span>{view === "trash" ? "回收站图片不能直接使用" : selectedIds.length ? `已选择 ${selectedIds.length} 张图片` : "请选择需要使用的图片"}</span><button type="button" className="button" disabled={working || loading || view === "trash" || !selectedIds.length} onClick={() => onChoose?.(selectedAssets)}>{confirmLabel}</button></footer> : null}
+    {mode === "picker" ? <footer className="media-picker-footer"><span aria-live="polite">{view === "trash" ? "回收站图片不能直接使用" : pickedAssets.length ? `已选择 ${pickedAssets.length} 张图片` : "请选择需要使用的图片"}</span><button type="button" className="button" disabled={working || loading || Boolean(deletion) || view === "trash" || !pickedAssets.length} onClick={() => onChoose?.(pickedAssets)}>{confirmLabel}</button></footer> : null}
   </div>;
 }
