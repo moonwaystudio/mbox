@@ -1,6 +1,6 @@
 # @moonways/mbox
 
-可复用的 React 图片管理器。当前版本：`0.1.7`。
+可复用的 React 图片管理器。当前版本：`0.1.8`。
 
 支持图片多选上传、搜索、连续加载、排序、置顶、收藏、文件夹管理、回收站，以及嵌入表单的图片选择弹窗。支持 TypeScript 和实例级自定义配色。
 
@@ -11,7 +11,7 @@ mbox 提供前端组件和 REST 适配器，**不包含数据库、文件存储�
 需要 React / React DOM 18 或以上版本，以及支持 `IntersectionObserver`、CSS `color-mix()` 的现代浏览器。包采用 ESM，包含 TypeScript 类型。
 
 ```bash
-npm install @moonways/mbox@0.1.7
+npm install @moonways/mbox@0.1.8
 ```
 
 ```tsx
